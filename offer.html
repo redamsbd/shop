@@ -80,7 +80,7 @@
                 প্রিমিয়াম Boxy-Fit Snap-Button হুডি — এখন সীমিত সময়ের অফারে!
             </h1>
             
-            <!-- Product Main Image (আপনার আসল ইমেজ পাথ বসান) -->
+            <!-- Product Main Image -->
             <div class="rounded-2xl overflow-hidden border-2 border-zinc-900 shadow-xl">
                 <img src="images/hoodie main .jpeg" alt="REDAMS 360 GSM Hoodie" class="w-full h-auto object-cover">
             </div>
@@ -185,18 +185,34 @@
                     </div>
                 </div>
 
+                <!-- Promo Code (Synced with Firestore promos) -->
+                <div class="bg-zinc-50 p-3 rounded-xl border border-zinc-200">
+                    <div class="flex gap-2">
+                        <input type="text" id="off-promo-input" placeholder="PROMO CODE (যদি থাকে)" class="flex-1 p-2.5 text-[10px] font-black uppercase border border-zinc-300 rounded-lg bg-white outline-none focus:border-black">
+                        <button type="button" onclick="applyOfferPromo()" class="px-4 py-2 bg-black text-white text-[10px] font-black uppercase rounded-lg hover:bg-red-600 transition cursor-pointer">Apply</button>
+                    </div>
+                    <p id="off-promo-msg" class="text-[10px] font-bold mt-1.5 hidden"></p>
+                </div>
+
                 <!-- Order Summary -->
                 <div class="bg-black text-white p-3.5 rounded-xl space-y-1 text-xs">
                     <div class="flex justify-between"><span>প্রোডাক্ট মূল্য (<span id="off-qty-text">1</span>টি):</span><span id="off-subtotal-display">৳690</span></div>
+                    <div id="off-discount-row" class="hidden flex justify-between text-emerald-400"><span>ডিসকাউন্ট:</span><span id="off-discount-display">-৳0</span></div>
                     <div class="flex justify-between"><span>ডেলিভারি চার্জ:</span><span id="off-del-display">৳90</span></div>
                     <div class="flex justify-between text-sm font-black text-amber-300 border-t border-zinc-700 pt-1.5 mt-1">
                         <span>সর্বমোট বিল (COD):</span><span id="off-total-display">৳780</span>
                     </div>
                 </div>
 
-                <button type="submit" id="off-submit-btn" class="w-full bg-red-600 hover:bg-red-700 text-white font-black py-4 rounded-xl text-sm uppercase tracking-wider shadow-lg cursor-pointer transition">
-                    অর্ডার কনফার্ম করুন (<span id="off-btn-total">৳780</span>)
-                </button>
+                <!-- Submit & WhatsApp Buttons -->
+                <div class="space-y-2.5">
+                    <button type="submit" id="off-submit-btn" class="w-full bg-red-600 hover:bg-red-700 text-white font-black py-4 rounded-xl text-sm uppercase tracking-wider shadow-lg cursor-pointer transition">
+                        অর্ডার কনফার্ম করুন (<span id="off-btn-total">৳780</span>)
+                    </button>
+                    <button type="button" onclick="orderOfferViaWhatsApp()" class="w-full bg-white hover:bg-zinc-50 text-black border-2 border-zinc-300 py-3.5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition">
+                        <i class="fa-brands fa-whatsapp text-lg text-[#25D366]"></i> WhatsApp এ অর্ডার করুন
+                    </button>
+                </div>
             </form>
         </section>
 
@@ -225,19 +241,78 @@
         const db = firebase.firestore();
 
         const UNIT_PRICE = 690;
+        const WHATSAPP_NUMBER = "8801894357549";
+        let activePromo = null;
+        let activePromoData = null;
         let initiated = false;
 
-        function updateOfferTotal() {
+        function getCalculatedTotals() {
             const qty = Math.max(1, parseInt(document.getElementById('off-qty').value) || 1);
-            const del = parseInt(document.querySelector('input[name="delZone"]:checked').value);
             const subtotal = UNIT_PRICE * qty;
-            const total = subtotal + del;
+            let del = parseInt(document.querySelector('input[name="delZone"]:checked').value);
+            let discount = 0;
+
+            if (activePromoData) {
+                if (activePromoData.type === 'delivery') {
+                    del = 0;
+                } else if (activePromoData.type === 'percent') {
+                    discount = (subtotal * activePromoData.value) / 100;
+                } else if (activePromoData.type === 'fixed') {
+                    discount = Math.min(activePromoData.value, subtotal);
+                }
+            }
+
+            const total = Math.max(0, subtotal + del - discount);
+            return { qty, subtotal, del, discount, total };
+        }
+
+        function updateOfferTotal() {
+            const { qty, subtotal, del, discount, total } = getCalculatedTotals();
 
             document.getElementById('off-qty-text').innerText = qty;
             document.getElementById('off-subtotal-display').innerText = `৳${subtotal}`;
-            document.getElementById('off-del-display').innerText = `৳${del}`;
-            document.getElementById('off-total-display').innerText = `৳${total}`;
-            document.getElementById('off-btn-total').innerText = `৳${total}`;
+            document.getElementById('off-del-display').innerText = del === 0 ? 'FREE' : `৳${del}`;
+            document.getElementById('off-total-display').innerText = `৳${Math.round(total)}`;
+            document.getElementById('off-btn-total').innerText = `৳${Math.round(total)}`;
+
+            const discRow = document.getElementById('off-discount-row');
+            if (discount > 0) {
+                discRow.classList.remove('hidden');
+                document.getElementById('off-discount-display').innerText = `-৳${Math.round(discount)}`;
+            } else {
+                discRow.classList.add('hidden');
+            }
+        }
+
+        async function applyOfferPromo() {
+            const code = document.getElementById('off-promo-input').value.trim().toUpperCase();
+            const msgEl = document.getElementById('off-promo-msg');
+            msgEl.classList.remove('hidden');
+
+            if (!code) {
+                msgEl.className = "text-[10px] font-bold mt-1.5 text-red-600";
+                msgEl.innerText = "প্রোমো কোড লিখুন!";
+                return;
+            }
+
+            try {
+                const docSnap = await db.collection("promos").doc(code).get();
+                if (!docSnap.exists) {
+                    msgEl.className = "text-[10px] font-bold mt-1.5 text-red-600";
+                    msgEl.innerText = "অকার্যকর প্রোমো কোড!";
+                    activePromo = null;
+                    activePromoData = null;
+                } else {
+                    activePromo = code;
+                    activePromoData = docSnap.data();
+                    msgEl.className = "text-[10px] font-bold mt-1.5 text-emerald-600";
+                    msgEl.innerText = `প্রোমো কোড (${code}) সফলভাবে অ্যাপ্লাই হয়েছে!`;
+                }
+                updateOfferTotal();
+            } catch (e) {
+                msgEl.className = "text-[10px] font-bold mt-1.5 text-red-600";
+                msgEl.innerText = "কোড যাচাই করতে সমস্যা হয়েছে।";
+            }
         }
 
         function trackInitiateCheckout() {
@@ -257,76 +332,131 @@
 
         async function submitOfferOrder(e) {
             e.preventDefault();
-            const btn = document.getElementById('off-submit-btn');
-            btn.disabled = true;
-            btn.innerText = 'অর্ডার প্রসেস হচ্ছে...';
-
-            const qty = Math.max(1, parseInt(document.getElementById('off-qty').value) || 1);
-            const del = parseInt(document.querySelector('input[name="delZone"]:checked').value);
-            const totalBill = (UNIT_PRICE * qty) + del;
             const name = document.getElementById('off-name').value.trim();
             const phone = document.getElementById('off-phone').value.trim();
             const address = document.getElementById('off-address').value.trim();
             const color = document.getElementById('off-color').value;
             const size = document.getElementById('off-size').value;
-            const itemSummary = `360+ GSM Boxy Hoodie - ${color} (${size}) x${qty}`;
+
+            if (!name || phone.length < 11 || !address) {
+                Swal.fire({ icon: 'warning', title: 'অসম্পূর্ণ তথ্য!', text: 'সঠিক নাম, ১১ ডিজিটের মোবাইল নম্বর এবং ঠিকানা দিন।' });
+                return;
+            }
+
+            const { qty, subtotal, del, discount, total } = getCalculatedTotals();
+            const itemsText = `360+ GSM Boxy Hoodie (${size}/${color}) x ${qty} = ৳${subtotal}`;
+            const promoInfo = activePromo ? activePromo : "NONE";
+
+            const btn = document.getElementById('off-submit-btn');
+            btn.disabled = true;
+            btn.innerText = 'অর্ডার প্রসেস হচ্ছে...';
 
             try {
-                // সরাসরি Firebase Firestore-এ অর্ডার সেভ (Admin Panel-এর সাথে কানেক্টেড)
+                // ১. হুবহু script.js ফরম্যাটে Firebase Firestore-এ সেভ
                 await db.collection("orders").add({
                     Customer_Name: name,
                     Customer_Phone: phone,
                     Delivery_Address: address,
-                    Ordered_Items: itemSummary,
-                    TOTAL_BILL: totalBill,
-                    deliveryCharge: del,
-                    paymentMethod: "COD",
-                    source: "Offer Landing Page",
-                    status: "Pending",
+                    Ordered_Items: itemsText,
+                    Subtotal: `৳${subtotal}`,
+                    Promo_Used: promoInfo,
+                    Discount: `৳${discount.toFixed(0)}`,
+                    Delivery_Charge: del === 0 ? "FREE" : `৳${del}`,
+                    TOTAL_BILL: `৳${total.toFixed(0)}`,
+                    amount: Math.round(total),
+                    Payment_Method: "COD ()",
+                    Payment_Status: "CASH ON DELIVERY (UNPAID)",
+                    Transaction_ID: "N/A",
+                    Due_Amount: `৳${total.toFixed(0)}`,
+                    status: 'Pending',
+                    orderSource: 'Offer Landing Page',
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
 
-                // META PIXEL PURCHASE EVENT
+                // ২. Web3Forms ইমেইল নোটিফিকেশন (আপনার মেইন সাইটের key)
+                fetch('https://api.web3forms.com/submit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify({
+                        access_key: "3322838f-d959-4aab-a68b-baf4d18b5dcb",
+                        subject: `🚨 OFFER ORDER - ${name} (৳${total.toFixed(0)})`,
+                        from_name: "REDAMS Offer Page",
+                        replyto: "anmridwanulhassan@gmail.com",
+                        email: "redams.official@gmail.com",
+                        Customer_Name: name,
+                        Customer_Phone: phone,
+                        Delivery_Address: address,
+                        Ordered_Items: itemsText,
+                        Promo_Used: promoInfo,
+                        Discount: `৳${discount.toFixed(0)}`,
+                        Delivery_Charge: del === 0 ? "FREE" : `৳${del}`,
+                        TOTAL_BILL: `৳${total.toFixed(0)}`
+                    })
+                }).catch(() => {});
+
+                // ৩. Meta Pixel Purchase Event
                 if (typeof fbq === 'function') {
                     fbq('track', 'Purchase', {
-                        value: totalBill,
+                        value: Math.round(total),
                         currency: 'BDT',
-                        content_name: itemSummary,
+                        content_name: itemsText,
                         content_ids: ['REDAMS-HOODIE-360'],
                         content_type: 'product'
                     });
                 }
 
-                // GTM DataLayer Purchase Event
+                // ৪. GTM DataLayer Purchase Event
                 window.dataLayer = window.dataLayer || [];
                 window.dataLayer.push({
                     event: 'purchase',
-                    value: totalBill,
+                    value: Math.round(total),
                     currency: 'BDT',
-                    item_name: itemSummary
+                    item_name: itemsText
                 });
 
                 Swal.fire({
                     icon: 'success',
                     title: 'অর্ডার সফল হয়েছে!',
-                    text: `ধন্যবাদ ${name}! আপনার অর্ডারটি (৳${totalBill}) আমরা পেয়েছি। শীঘ্রই কল করে কনফার্ম করা হবে।`,
+                    text: `ধন্যবাদ ${name}! আপনার অর্ডারটি (৳${Math.round(total)}) আমরা পেয়েছি। শীঘ্রই কল করে কনফার্ম করা হবে।`,
                     confirmButtonColor: '#dc2626'
                 });
 
                 document.getElementById('offerCheckoutForm').reset();
+                activePromo = null;
+                activePromoData = null;
+                document.getElementById('off-promo-msg').classList.add('hidden');
                 updateOfferTotal();
             } catch (err) {
-                console.error("Order Submit Error:", err);
-                Swal.fire({
-                    icon: 'error',
-                    title: 'অর্ডার পাঠানো যায়নি!',
-                    text: 'দয়া করে আপনার ইন্টারনেট কানেকশন চেক করুন অথবা WhatsApp-এ অর্ডার করুন।'
-                });
+                console.error("Order Error:", err);
+                Swal.fire({ icon: 'error', title: 'অর্ডার পাঠানো যায়নি!', text: 'দয়া করে WhatsApp-এ অর্ডার করুন।' });
             } finally {
                 btn.disabled = false;
                 updateOfferTotal();
                 btn.innerHTML = `অর্ডার কনফার্ম করুন (<span id="off-btn-total">${document.getElementById('off-total-display').innerText}</span>)`;
             }
+        }
+
+        function orderOfferViaWhatsApp() {
+            const name = document.getElementById('off-name').value.trim();
+            const phone = document.getElementById('off-phone').value.trim();
+            const address = document.getElementById('off-address').value.trim();
+            const color = document.getElementById('off-color').value;
+            const size = document.getElementById('off-size').value;
+
+            if (!name || phone.length < 11 || !address) {
+                Swal.fire({ icon: 'warning', title: 'অসম্পূর্ণ তথ্য!', text: 'নাম, ১১ ডিজিটের ফোন নম্বর এবং ঠিকানা দিন।' });
+                return;
+            }
+
+            const { qty, subtotal, del, discount, total } = getCalculatedTotals();
+            let message = `🚨 *NEW OFFER ORDER - REDAMS*\n\n`;
+            message += `👤 *Name:* ${name}\n📞 *Phone:* ${phone}\n📍 *Address:* ${address}\n\n`;
+            message += `🛒 *Item:* 360+ GSM Boxy Hoodie (${size}/${color}) x ${qty}\n`;
+            if (discount > 0) message += `🏷️ *Promo:* ${activePromo} (-৳${Math.round(discount)})\n`;
+            message += `🚚 *Delivery:* ${del === 0 ? "FREE" : `৳${del}`}\n`;
+            message += `💰 *Total Bill:* ৳${Math.round(total)}\n\nPlease confirm my order!`;
+
+            window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`, '_blank');
         }
     </script>
 </body>
